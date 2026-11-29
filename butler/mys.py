@@ -15,6 +15,12 @@ Copyright (c) 2022-2025 DGP Studio / 2026 DGP Studio (Snap.Nicole) / 2026 Snap.H
 （https://github.com/Womsxd/MihoyoBBSTools，MIT License，Copyright (c) 2021-2022 Womsxd）的 setting.py / gamecheckin.py。
   完整许可证见 docs/THIRD_PARTY_NOTICES.md。
 
+11-29 改版（米游社 11 月下旬改了接口，旧的 stoken → cookie_token 返回 -464「请使用最新版本产品」）：
+  扫码登录、stoken 换 ltoken_v2 / cookie_token_v2（ma-cn-session/app/exchange）、按游戏分路径的签到（/event/luna/<游戏>/…）
+  改照 MiyoQian（https://github.com/Marchen-orz/MiyoQian，MIT License，Copyright (c) 2026 MiyoQian contributors）
+  miyouqian/auth/login.py、core/crypto.py、constants.py、tasks/games.py 的做法。
+  换 token 用的设备号必须和扫码登录时的一样，所以扫码和换 token 都用 device_id36。
+
 没有移植的：设备指纹（device_fp，原作者注明不要照搬那段伪造的设备信息）、极验人机验证。
 米游社要求人机验证时（返回 gt / challenge），这次签到记成失败，提示去米游社 App 里手动签一次。
 
@@ -40,33 +46,33 @@ from pathlib import Path
 from . import jsonio
 from .timeutil import BJ
 
-# ---------------------------------------------------------------- 常量（来自 Snap Hutao：HoyolabOptions.cs / SaltConstants.cs / ApiEndpoints.csv）
-CN_VERSION = "2.95.1"
-SALT_K2 = "sfYPEgpxkOe1I3XVMLdwp1Lyt9ORgZsq"
-SALT_LK2 = "sidQFEglajEz7FA0Aj7HQPV88zpf17SO"
-SALT_PROD = "JwYDpKvLj6MrMqqYU6jTKF17KNO2PXoS"
-UA_BBS = f"Mozilla/5.0 (Windows NT 10.0; Win64; x64) miHoYoBBS/{CN_VERSION}"
-UA_HYP = "HYPContainer/1.1.4.133"
-# 各游戏的米游社签到（luna/info、luna/sign 同一套接口）：活动编号、game_biz、额外请求头
+# ---------------------------------------------------------------- 常量（11-29 照 MiyoQian constants.py）
+BBS_VERSION = "2.106.2"            # 米游社 App 版本（换 token、签到的 x-rpc-app_version）
+PASSPORT_APP_VERSION = "2.90.1"    # 扫码登录用的通行证 App 版本
+PASSPORT_SDK_VERSION = "2.44.0"
+APP_ID = "bll8iq97cem8"            # 米游社 App 的通行证 app_id（扫码、换 token 同一个）
+SALT_WEB = "G1ktdwFL4IyGkHuuWSmz0wUe9Db9scyK"    # 签到（luna）的 DS 第一代
+SALT_X4 = "xV8v4Qu54lUKrEYFZkJhB8cuOh9Asafs"     # 扫码登录的 DS 第二代
+SALT_PROD = "JwYDpKvLj6MrMqqYU6jTKF17KNO2PXoS"   # 换 token（exchange）的 DS
+UA_BBS = ("Mozilla/5.0 (Linux; Android 12; SM-S9280) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 "
+          f"Chrome/103.0.5060.129 Mobile Safari/537.36 miHoYoBBS/{BBS_VERSION}")
+UA_PASSPORT = f"Mozilla/5.0 miHoYoBBS/{PASSPORT_APP_VERSION} Capture/2.2.0"
+DEVICE_MODEL, DEVICE_NAME = "SM-S9280", "Samsung SM-S9280"
+LIFECYCLE_ID = str(uuid.uuid4())
+# 各游戏的米游社签到：活动编号、game_biz、签到路径里的游戏段（同时是 x-rpc-signgame 请求头）
 GAMES = {
-    "genshin": {"name": "原神", "biz": "hk4e_cn", "act_id": "e202311201442471",
-                "headers": {"x-rpc-signgame": "hk4e", "Origin": "https://act.mihoyo.com", "Referer": "https://act.mihoyo.com/"}},
-    "starrail": {"name": "崩坏：星穹铁道", "biz": "hkrpg_cn", "act_id": "e202304121516551",
-                 "headers": {"Origin": "https://act.mihoyo.com", "Referer": "https://act.mihoyo.com/"}},
-    "tot": {"name": "未定事件簿", "biz": "nxx_cn", "act_id": "e202202251749321",
-            "headers": {"Referer": "https://webstatic.mihoyo.com/bbs/event/signin/nxx/index.html?bbs_auth_required=true"
-                                   "&bbs_presentation_style=fullscreen&act_id=e202202251749321"}},
+    "genshin": {"name": "原神", "biz": "hk4e_cn", "act_id": "e202311201442471", "signgame": "hk4e"},
+    "starrail": {"name": "崩坏：星穹铁道", "biz": "hkrpg_cn", "act_id": "e202304121516551", "signgame": "hkrpg"},
+    "tot": {"name": "未定事件簿", "biz": "nxx_cn", "act_id": "e202202251749321", "signgame": "nxx"},
 }
 
-QR_CREATE = "https://passport-api.mihoyo.com/account/ma-cn-passport/app/createQRLogin"
-QR_QUERY = "https://passport-api.mihoyo.com/account/ma-cn-passport/app/queryQRLoginStatus"
-COOKIE_TOKEN = "https://passport-api.mihoyo.com/account/auth/api/getCookieAccountInfoBySToken"
-LTOKEN = "https://passport-api.mihoyo.com/account/auth/api/getLTokenBySToken"
-ACTION_TICKET = "https://api-takumi.mihoyo.com/auth/api/getActionTicketBySToken"
-ROLES_BY_TICKET = "https://api-takumi.mihoyo.com/binding/api/getUserGameRoles"
+PASSPORT = "https://passport-api.mihoyo.com/account"
+QR_CREATE = f"{PASSPORT}/ma-cn-passport/app/createQRLogin"
+QR_QUERY = f"{PASSPORT}/ma-cn-passport/app/queryQRLoginStatus"
+EXCHANGE = f"{PASSPORT}/ma-cn-session/app/exchange"
 ROLES_BY_COOKIE = "https://api-takumi.mihoyo.com/binding/api/getUserGameRolesByCookie"
-SIGN_INFO = "https://api-takumi.mihoyo.com/event/luna/info"
-SIGN = "https://api-takumi.mihoyo.com/event/luna/sign"
+LUNA = "https://api-takumi.mihoyo.com/event/luna"
+TOKEN_STOKEN, TOKEN_LTOKEN, TOKEN_COOKIE = 1, 2, 4
 
 QR_EXPIRED = -3501
 ALREADY_SIGNED = -5003
@@ -143,11 +149,10 @@ def _ds1(salt: str) -> str:
     return f"{t},{r},{hashlib.md5(f'salt={salt}&t={t}&r={r}'.encode()).hexdigest()}"
 
 
-def _ds2(salt: str, body: str, query: str) -> str:
-    """DS 第二代：再带上 b=请求体、q=排好序的查询串（PROD 盐没有请求体时 b = "{}"）。"""
-    t, r = int(time.time()), _rand(6)
-    q = "&".join(sorted(query.split("&"))) if query else ""
-    return f"{t},{r},{hashlib.md5(f'salt={salt}&t={t}&r={r}&b={body}&q={q}'.encode()).hexdigest()}"
+def _ds2(salt: str, body: str, query: str = "") -> str:
+    """DS 第二代：再带上 b=请求体、q=查询串。"""
+    t, r = int(time.time()), random.randint(100000, 200000)
+    return f"{t},{r},{hashlib.md5(f'salt={salt}&t={t}&r={r}&b={body}&q={query}'.encode()).hexdigest()}"
 
 
 def _call(method: str, url: str, headers: dict, body: dict | None = None, timeout=15) -> dict:
@@ -165,18 +170,36 @@ def _call(method: str, url: str, headers: dict, body: dict | None = None, timeou
         raise MysError(f"连不上米游社：{e}") from e
 
 
-def _hyp(d: dict) -> dict:  # HoyoPlay（扫码登录）的请求头（HttpClientConfiguration.XRpc5）
-    return {"User-Agent": UA_HYP, "x-rpc-app_id": "ddxf5dufpuyo", "x-rpc-client_type": "3", "x-rpc-device_id": d["device_id53"]}
+def _device(d: dict) -> dict:
+    return {"x-rpc-device_id": d["device_id36"], "x-rpc-device_model": DEVICE_MODEL, "x-rpc-device_name": DEVICE_NAME}
 
 
-def _xrpc(d: dict) -> dict:  # 米游社 App（签到、角色）的请求头（XRpc）
-    return {"User-Agent": UA_BBS, "x-rpc-app_version": CN_VERSION, "x-rpc-client_type": "5", "x-rpc-device_id": d["device_id36"]}
+def _qr_headers(d: dict, body: str) -> dict:  # 扫码登录（MiyoQian QRLogin._headers）
+    return {"User-Agent": UA_PASSPORT, "Accept": "*/*", "Accept-Language": "zh-cn", "x-rpc-client_type": "3",
+            "x-rpc-app_version": PASSPORT_APP_VERSION, **_device(d), "x-rpc-game_biz": "bbs_cn", "x-rpc-app_id": APP_ID,
+            "x-rpc-sdk_version": PASSPORT_APP_VERSION, "x-rpc-account_version": PASSPORT_APP_VERSION,
+            "DS": _ds2(SALT_X4, body)}
 
 
-def _xrpc2(d: dict) -> dict:  # 通行证（换 token）的请求头（XRpc2）
-    return {"User-Agent": UA_BBS, "x-rpc-aigis": "", "x-rpc-app_id": "bll8iq97cem8", "x-rpc-app_version": CN_VERSION,
-            "x-rpc-client_type": "2", "x-rpc-device_id": d["device_id36"], "x-rpc-device_name": "",
-            "x-rpc-game_biz": "bbs_cn", "x-rpc-sdk_version": "2.16.0"}
+def _exchange_headers(d: dict, body: str) -> dict:  # stoken 换别的 token（MiyoQian PassportLogin._exchange_headers）
+    return {"User-Agent": UA_BBS, "DS": _ds2_exchange(body), "x-rpc-app_version": BBS_VERSION, "x-rpc-client_type": "2",
+            "x-rpc-app_id": APP_ID, **_device(d), "x-rpc-game_biz": "bbs_cn", "x-rpc-sdk_version": PASSPORT_SDK_VERSION,
+            "x-rpc-account_version": PASSPORT_SDK_VERSION, "x-rpc-lifecycle_id": LIFECYCLE_ID}
+
+
+def _ds2_exchange(body: str) -> str:  # 换 token 的 DS：r 是 6 位字母数字（MiyoQian crypto.ds_exchange）
+    t, r = int(time.time()), _rand(6)
+    return f"{t},{r},{hashlib.md5(f'salt={SALT_PROD}&t={t}&r={r}&b={body}&q='.encode()).hexdigest()}"
+
+
+def _web_headers(d: dict, cookie: str, signgame: str = "") -> dict:  # 签到、查角色（MiyoQian games._headers）
+    h = {"Accept": "application/json, text/plain, */*", "DS": _ds1(SALT_WEB), "x-rpc-channel": "miyousheluodi",
+         "Origin": "https://act.mihoyo.com", "Referer": "https://act.mihoyo.com/", "x-rpc-app_version": BBS_VERSION,
+         "User-Agent": UA_BBS, "x-rpc-client_type": "5", "Accept-Language": "zh-CN,en-US;q=0.8",
+         "X-Requested-With": "com.mihoyo.hyperion", "Cookie": cookie, "x-rpc-device_id": d["device_id36"]}
+    if signgame:
+        h["x-rpc-signgame"] = signgame
+    return h
 
 
 def _ok(r: dict, what: str) -> dict:
@@ -189,14 +212,14 @@ def _ok(r: dict, what: str) -> dict:
 def qr_create(cfg) -> dict:
     """返回 {"url": 二维码内容, "ticket": 用来查状态}。用米游社 App 扫。"""
     d = _doc(cfg)
-    data = _ok(_call("POST", QR_CREATE, _hyp(d), {}), "生成登录二维码")
+    data = _ok(_call("POST", QR_CREATE, _qr_headers(d, "{}"), {}), "生成登录二维码")
     return {"url": data.get("url", ""), "ticket": data.get("ticket", "")}
 
 
 def qr_status(cfg, ticket: str) -> dict:
     """查二维码状态：{"state": "waiting" | "scanned" | "expired" | "done", ...}；done 时已经保存好账号。"""
     d = _doc(cfg)
-    r = _call("POST", QR_QUERY, _hyp(d), {"ticket": ticket})
+    r = _call("POST", QR_QUERY, _qr_headers(d, json.dumps({"ticket": ticket}, separators=(",", ":"))), {"ticket": ticket})
     if r.get("retcode") == QR_EXPIRED:
         return {"state": "expired"}
     data = _ok(r, "查询扫码状态")
@@ -208,12 +231,15 @@ def qr_status(cfg, ticket: str) -> dict:
     if not stoken or not ui.get("aid"):
         raise MysError("扫码成功了，但米游社没有给登录凭证")
     acc = {"aid": str(ui["aid"]), "mid": ui.get("mid", ""), "stoken": stoken, "nickname": ui.get("account_name") or "",
-           "added": datetime.now(BJ).strftime("%Y-%m-%d %H:%M"), "roles_by": {}, "last_by": {}}
-    acc["ltoken"] = _ltoken(d, acc)
+           "added": datetime.now(BJ).strftime("%Y-%m-%d %H:%M"), "roles_by": {}, "last_by": {}, "v": 2}
+    if not acc["mid"]:
+        raise MysError("扫码成功了，但米游社没有给 mid")
+    acc["ltoken"] = _exchange(d, acc, TOKEN_LTOKEN)
     found = []
+    ck = _cookie(d, acc)
     for gid, g in GAMES.items():  # 一次查出这个账号在各游戏的角色（只扫一次码）
         try:
-            acc["roles_by"][gid] = _roles(d, acc, gid)
+            acc["roles_by"][gid] = _roles(d, acc, gid, ck)
         except MysError:
             acc["roles_by"][gid] = []
         if acc["roles_by"][gid]:
@@ -223,36 +249,42 @@ def qr_status(cfg, ticket: str) -> dict:
 
 
 # ---------------------------------------------------------------- token 和角色
-def _stoken_cookie(acc: dict) -> str:
-    return f"mid={acc['mid']};stoken={acc['stoken']};stuid={acc['aid']}"
-
-
-def _ltoken(d: dict, acc: dict) -> str:
-    h = {**_xrpc2(d), "Cookie": _stoken_cookie(acc), "DS": _ds2(SALT_PROD, "{}", "")}
-    return _ok(_call("GET", LTOKEN, h), "换取 ltoken").get("ltoken", "")
-
-
-def _cookie_token(d: dict, acc: dict) -> str:
-    h = {**_xrpc2(d), "Cookie": _stoken_cookie(acc), "DS": _ds2(SALT_PROD, "{}", "")}
-    tok = _ok(_call("GET", COOKIE_TOKEN, h), "换取 cookie_token").get("cookie_token", "")
+def _exchange(d: dict, acc: dict, dst: int) -> str:
+    """stoken（v2）换 ltoken_v2（dst=2，一年）或 cookie_token_v2（dst=4，48 小时）。请求体的键顺序不能改（DS 按原文算）。"""
+    body = json.dumps({"dst_token_type": dst, "src_token": {"token": acc["stoken"], "token_type": TOKEN_STOKEN},
+                       "mid": acc["mid"]}, separators=(",", ":"))
+    req = urllib.request.Request(EXCHANGE, data=body.encode("utf-8"), method="POST",
+                                 headers={"Accept": "application/json", "Content-Type": "application/json",
+                                          **_exchange_headers(d, body)})
+    try:
+        with urllib.request.urlopen(req, timeout=15) as r:
+            res = json.loads(r.read().decode("utf-8"))
+    except urllib.error.HTTPError as e:
+        raise MysError(f"米游社返回 HTTP {e.code}") from e
+    except (urllib.error.URLError, TimeoutError, OSError) as e:
+        raise MysError(f"连不上米游社：{e}") from e
+    what = "换取 ltoken" if dst == TOKEN_LTOKEN else "换取 cookie_token"
+    tok = ((_ok(res, what).get("token") or {}).get("token")) or ""
     if not tok:
-        raise MysError("换取 cookie_token 失败：米游社没给")
+        raise MysError(f"{what}失败：米游社没给")
     return tok
 
 
-def _roles(d: dict, acc: dict, gid: str) -> list[dict]:
+def _cookie(d: dict, acc: dict) -> str:
+    """网页接口（查角色、签到）用的 v2 cookie：每次现换 cookie_token_v2（只有 48 小时）。"""
+    if not str(acc.get("stoken", "")).startswith("v2_"):
+        raise MysError("登录凭证是旧版的（-100）")
+    ct = _exchange(d, acc, TOKEN_COOKIE)
+    lt = acc["ltoken"] if acc.get("v") == 2 and acc.get("ltoken") else _exchange(d, acc, TOKEN_LTOKEN)  # 11-29 前扫码的是旧版 ltoken
+    a, m = acc["aid"], acc["mid"]
+    return (f"account_id_v2={a}; account_mid_v2={m}; cookie_token_v2={ct}; "
+            f"ltmid_v2={m}; ltoken_v2={lt}; ltuid_v2={a}")
+
+
+def _roles(d: dict, acc: dict, gid: str, cookie: str | None = None) -> list[dict]:
     """这个米游社账号下某个游戏的角色（国服 / B 服）。"""
     biz, name = GAMES[gid]["biz"], GAMES[gid]["name"]
-    q = urllib.parse.urlencode({"action_type": "game_role", "stoken": acc["stoken"], "uid": acc["aid"]})
-    h = {**_xrpc(d), "Cookie": _stoken_cookie(acc), "DS": _ds1(SALT_K2)}
-    try:
-        ticket = _ok(_call("GET", f"{ACTION_TICKET}?{q}", h), "取角色凭证").get("ticket", "")
-        ck = f"ltuid={acc['aid']};ltoken={acc.get('ltoken', '')}"
-        data = _ok(_call("GET", f"{ROLES_BY_TICKET}?{urllib.parse.urlencode({'action_ticket': ticket, 'game_biz': biz})}",
-                         {"User-Agent": UA_BBS, "Cookie": ck}), f"查{name}角色")
-    except MysError:  # 退一步：用 cookie_token 查
-        ck = f"account_id={acc['aid']};cookie_token={_cookie_token(d, acc)};ltuid={acc['aid']};ltoken={acc.get('ltoken', '')}"
-        data = _ok(_call("GET", f"{ROLES_BY_COOKIE}?game_biz={biz}", {"User-Agent": UA_BBS, "Cookie": ck}), f"查{name}角色")
+    data = _ok(_call("GET", f"{ROLES_BY_COOKIE}?game_biz={biz}", _web_headers(d, cookie or _cookie(d, acc))), f"查{name}角色")
     return [{k: r.get(k) for k in ("game_uid", "nickname", "region", "region_name", "level")} for r in data.get("list") or []]
 
 
@@ -269,12 +301,12 @@ def sign_all(cfg, gid: str = "genshin") -> tuple[bool, str]:
     for acc in map(_migrate, d["accounts"]):
         mine, ok_acc = [], True
         try:
-            ct = _cookie_token(d, acc)
+            ck = _cookie(d, acc)
             if not acc["roles_by"].get(gid):  # 登录时没查到（或以前只查了原神）：再查一次
-                acc["roles_by"][gid] = _roles(d, acc, gid)
+                acc["roles_by"][gid] = _roles(d, acc, gid, ck)
             for r in acc["roles_by"][gid]:
                 any_role = True
-                ok, msg = _sign_one(d, acc, ct, r, gid)
+                ok, msg = _sign_one(d, ck, r, gid)
                 ok_acc &= ok
                 mine.append(f"{r.get('nickname') or ''}（{r['game_uid']}）：{msg}")
             if not acc["roles_by"][gid]:
@@ -282,7 +314,7 @@ def sign_all(cfg, gid: str = "genshin") -> tuple[bool, str]:
         except MysError as e:
             ok_acc = False
             msg = str(e)
-            if "-100" in msg or "登录" in msg or "-1004" in msg:
+            if any(c in msg for c in ("-100", "登录", "-1004", "-502", "-5300", "-464")):
                 msg += "。登录可能失效了：到「设置 → 米游社账号」重新扫码"
             mine.append(f"米游社账号 {acc['aid']}：{msg}")
         if acc["roles_by"].get(gid) or not ok_acc:
@@ -295,14 +327,14 @@ def sign_all(cfg, gid: str = "genshin") -> tuple[bool, str]:
     return ok_all, "；".join(lines)
 
 
-def _sign_one(d: dict, acc: dict, cookie_token: str, role: dict, gid: str) -> tuple[bool, str]:
+def _sign_one(d: dict, cookie: str, role: dict, gid: str) -> tuple[bool, str]:
     g = GAMES[gid]
-    base = {**_xrpc(d), "Cookie": f"account_id={acc['aid']};cookie_token={cookie_token}", **g["headers"]}
+    base = f"{LUNA}/{g['signgame']}"
     q = urllib.parse.urlencode({"lang": "zh-cn", "act_id": g["act_id"], "region": role["region"], "uid": role["game_uid"]})
-    info = _ok(_call("GET", f"{SIGN_INFO}?{q}", {**base, "DS": _ds1(SALT_LK2)}), "查签到状态")
+    info = _ok(_call("GET", f"{base}/info?{q}", _web_headers(d, cookie, g["signgame"])), "查签到状态")
     if info.get("is_sign"):
         return True, f"今天已经签过（本月第 {info.get('total_sign_day', '?')} 天）"
-    r = _call("POST", SIGN, {**base, "DS": _ds1(SALT_LK2)},
+    r = _call("POST", f"{base}/sign", _web_headers(d, cookie, g["signgame"]),
               {"act_id": g["act_id"], "region": role["region"], "uid": role["game_uid"]})
     if r.get("retcode") == ALREADY_SIGNED:
         return True, "今天已经签过"

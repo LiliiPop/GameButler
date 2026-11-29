@@ -292,6 +292,13 @@ def _(api, m, q, b):
         raise ValueError(str(e))
 
 
+@route("POST", r"/api/mys/sign/(genshin|starrail|tot)")
+def _(api, m, q, b):  # 11-29：现在就签一次（设置页「米游社账号」里试签到用）
+    from .. import mys
+    ok, why = mys.sign_all(api.cfg, m.group(1))
+    return {"ok": ok, "text": why, "accounts": mys.accounts(api.cfg)}
+
+
 @route("POST", "/api/mys/remove")
 def _(api, m, q, b):
     from .. import mys
