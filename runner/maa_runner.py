@@ -9,6 +9,7 @@
 """
 from __future__ import annotations
 
+import datetime
 import json
 import re
 import os
@@ -291,6 +292,12 @@ class Runner:
             emit("warn", msg=f"框架不支持「出错时存截图」：{type(e).__name__}: {e}")
 
         self.resource = Resource()
+        # 11-23：文字识别固定用 CPU。框架默认自动选显卡（DirectML），时绘实测一开始识别 MAA 进程就向系统多要 11 GB 内存，
+        # 游戏启动阶段整机卡死、截图一张要二十多秒；11-16/17 管家跑时绘的几次「内存不足」也是同一时期。我们的识别区域都很小，CPU 足够快
+        try:
+            self.resource.use_cpu()
+        except Exception as e:
+            emit("warn", msg=f"没能切到 CPU 识别：{type(e).__name__}: {e}")
         for p in self.job["resource_paths"]:
             path = (self.project / p).resolve()
             if not self.resource.post_bundle(str(path)).wait().succeeded:
@@ -601,7 +608,9 @@ class Runner:
     def snapshot(self, tag: str) -> str:
         """卡住 / 失败时截一张当前画面存到管家数据目录，便于事后查看停在哪个界面。"""
         safe = "".join(ch if ch not in '\\/:*?"<>|' else "_" for ch in tag)[:40]
-        out = self.data_dir / "stuck" / f"{time.strftime('%Y%m%d-%H%M%S')}_{safe}.png"
+        # 12-07：文件名用北京时间（和运行记录、日程一致；以前用电脑时间，美东晚上 17 点的截图看着像「前一天」的）
+        bj = datetime.datetime.now(datetime.timezone(datetime.timedelta(hours=8)))
+        out = self.data_dir / "stuck" / f"{bj:%Y%m%d-%H%M%S}_{safe}.png"
         if self._shot(out, "截图"):
             self.shots.append(str(out))
             return str(out)
@@ -818,8 +827,10 @@ class Runner:
         bad = final and final["result"] not in ("succeeded", "exhausted")
         # 11-11：「卡住后跳到下一项」只是不重试，游戏照样要重启——11-09 代号鸢「心纸营建」卡住后退回了标题画面，
         # 没重启就接着跑「日常收尾」，又在标题画面卡了 10 分钟
+        # 12-07：失败的也先重启——恋与深空「家园日常」失败后人还在家园，下一项一按返回就弹「是否离开家园？」，
+        # 脚本不认识这个弹窗，后面 5 项接连在几十秒内失败（12-04、12-06 都是这样，截图一张张都是同一个弹窗）
         if (bad and not last and not self.stop_requested() and not self.abort_reason
-                and (t.get("restart_on_fail") or final["result"] in ("stalled", "timeout"))):
+                and not str(final.get("detail", "")).startswith("没有跑") and not t["entry"].startswith("@")):
             emit("info", msg=f"「{name}」没有做成，重启游戏后继续下一项")
             self.recover(hard=True)
         return final, stopped
@@ -859,6 +870,10 @@ class Runner:
         rules = t.get("judge") or {}
         bad = next((m for m in rules.get("fail", []) if hit(m)), None)
         if bad:
+            own = next((e["match"] for e in rules.get("success", []) if e.get("own") and e.get("match")
+                        and e.get("result") != "exhausted" and hit(e["match"])), None)
+            if own and bad in rules.get("fail_any", []):
+                return "succeeded", f"命中完成依据「{own}」（之后的「{bad}」是做完以后出的错，不算）"
             return "failed", f"命中失败依据「{bad}」"
         good = next((e["match"] for e in rules.get("success", [])
                      if e.get("match") and e.get("result") != "exhausted" and hit(e["match"])), None)

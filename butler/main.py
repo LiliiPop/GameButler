@@ -207,7 +207,8 @@ def cmd_exec(cfg: dict, req_path: str):
     rs.acquire([r["game"] for r in runs])
     print(f"（由{req.get('by', '')}启动）")
     rs.clear_continue()  # 新的一次运行开始：之前「停止后继续」的记录作废
-    keep_awake(True)
+    from .scheduler import is_pc_game
+    keep_awake(True, display=any(is_pc_game(cfg["games"][r["game"]]) for r in runs))
     finished: list[dict] = []
     aborted = False
     try:
@@ -305,13 +306,16 @@ def skip_rest(cfg, gid: str, run: dict, summary: dict, store: Store, rs: RunStat
         summary = {**more, "results": summary.get("results", []) + more.get("results", [])}
 
 
-def keep_awake(on: bool):
-    """运行期间不让电脑睡眠（不改电源设置，运行结束就恢复）。"""
+def keep_awake(on: bool, display: bool = False):
+    """运行期间不让电脑睡眠（不改电源设置，运行结束就恢复）。
+    display：这次有电脑游戏时连屏幕也不让关（12-07：屏幕按电源设置熄灭后自动锁屏，原神 BetterGI、崩铁三月七
+    中途报「原神窗口失去焦点（当前窗口：LockApp）」「切换到游戏超时」——锁屏时脚本看不到也点不了游戏窗口）。"""
     if os.name != "nt":
         return
     import ctypes
-    ES_CONTINUOUS, ES_SYSTEM_REQUIRED = 0x80000000, 0x00000001
-    ctypes.windll.kernel32.SetThreadExecutionState(ES_CONTINUOUS | (ES_SYSTEM_REQUIRED if on else 0))
+    ES_CONTINUOUS, ES_SYSTEM_REQUIRED, ES_DISPLAY_REQUIRED = 0x80000000, 0x00000001, 0x00000002
+    flags = (ES_SYSTEM_REQUIRED | (ES_DISPLAY_REQUIRED if display else 0)) if on else 0
+    ctypes.windll.kernel32.SetThreadExecutionState(ES_CONTINUOUS | flags)
 
 
 def save_continue(cfg, rs: RunState, store: Store, left: list[dict]):

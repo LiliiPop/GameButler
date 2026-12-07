@@ -77,6 +77,26 @@ def running_images() -> set[str]:
     return names
 
 
+def typical_minutes(cfg: dict, gid: str, days: int = 21) -> dict:
+    """每一项最近做成功时一般用多久 → 这次最多给多久：{任务键: 分钟}。
+    取最近 days 天里成功的用时（至少 3 次），中位数的 3 倍，限在 15–90 分钟。次数不够的不在里面（用 90 分钟兜底）。"""
+    from datetime import date, timedelta
+    root = Path(cfg["machine"]["data_dir"]) / "status"
+    seen: dict = {}
+    today = date.today()
+    for i in range(days):
+        st = jsonio.read(root / (today - timedelta(days=i)).isoformat() / f"{gid}.json", {})
+        for k, v in st.items():
+            if isinstance(v, dict) and v.get("result") == "succeeded" and v.get("minutes"):
+                seen.setdefault(k, []).append(float(v["minutes"]))
+    out = {}
+    for k, ms in seen.items():
+        if len(ms) >= 3:
+            med = sorted(ms)[len(ms) // 2]
+            out[k] = int(min(SAFETY_MINUTES, max(15, round(med * 3 + 0.5))))
+    return out
+
+
 def tool_busy(cfg: dict, gid: str) -> str:
     """开跑前看一眼：这个游戏的工具界面、或者占着同一个模拟器的别的 MAA 界面开着吗？开着就先不跑（11-11）。
     以前照样开跑，结果是「BetterGI 正在运行」「MaaYuan.exe 正在运行」直接失败，或者因为 MaaYuan 开着连着同一个模拟器，
@@ -641,10 +661,19 @@ class MaaGame(ReservedGame):
                     deep_merge(ov, pt["override"])
             return ov
 
+        learned = typical_minutes(self.cfg, self.gid)
+
         def minutes(td_name, key):
             # 11-13：本来就很长的任务（时绘「佳期」一轮 30 分钟起步、可连跑几轮）在游戏记录 max_minutes 里放宽兜底时间
             extra = int((g.get("max_minutes") or {}).get(td_name, 0))
-            return max(SAFETY_MINUTES if stuck_on else int(sset.get("task_max_minutes", 20)), extra)  # 11-02：全局
+            if not stuck_on:
+                return max(int(sset.get("task_max_minutes", 20)), extra)  # 11-02：全局
+            # 12-07：卡死处理开着时，按这一项最近做成功时用了多久定上限（平时的 3 倍，15–90 分钟）。
+            # 未定「未名市周任务」12-07 在 16 个节点里转圈 90 分钟：画面一直在变、节点又多，卡死和打转都判不出来
+            lim = learned.get(key) or learned.get(td_name) or SAFETY_MINUTES
+            if td_name == g.get("recovery_task"):
+                lim = SAFETY_MINUTES  # 启动游戏偶尔要下更新，不按平时用时卡
+            return max(lim, extra)
 
         from . import evidence as EV
         ev = EV.tasks_for(self.cfg, self.gid)

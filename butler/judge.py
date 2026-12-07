@@ -8,7 +8,8 @@
 
 - 键 "*" = 这个游戏的所有任务；其他键 = 某个任务（任务名，不是任务键）。
 - match：识别命中过的节点名，或脚本提示文字里出现的字。
-- fail 命中 → 失败（即使框架报成功）。
+- fail 命中 → 失败（即使框架报成功）。例外（12-07）：写在「*」下的通用失败依据命中了、但这一项自己的完成依据也命中过
+  → 完成（脚本做完以后回主界面时出错报的「任务失败」，例如时绘「佳期计划完成」之后的「公共_任务失败」）。
 - success 命中 → 完成。
 - 写在某个任务下的完成依据默认是「必须命中」：一个都没命中、框架报成功 → 失败（流程走完了但没做成）。
   不想这样的写 "required": false（只在命中时改判完成）。"*" 下的从来不是必须的。
@@ -53,7 +54,9 @@ def validate(judge: dict) -> dict:
 def for_task(g: dict, task: str) -> dict:
     """某个任务实际用的依据：{"fail": [文字…], "success": [条目…]}。"""
     j = g.get("judge") or {}
-    fail = list((j.get("fail") or {}).get("*", [])) + list((j.get("fail") or {}).get(task, []))
-    succ = [_entry(e, task) for e in (j.get("success") or {}).get(task, [])]
+    star = list((j.get("fail") or {}).get("*", []))
+    fail = star + list((j.get("fail") or {}).get(task, []))
+    succ = [{**_entry(e, task), "own": True} for e in (j.get("success") or {}).get(task, [])]
     succ += [_entry(e, "*") for e in (j.get("success") or {}).get("*", [])]
-    return {"fail": fail, "success": succ}
+    # fail_any：写在「*」下的通用失败依据（例如时绘的「公共_任务失败」）。这一项自己的完成依据命中过时，它不再算失败（见 runner）
+    return {"fail": fail, "fail_any": [x for x in star if x not in (j.get("fail") or {}).get(task, [])], "success": succ}
