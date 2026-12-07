@@ -1021,21 +1021,58 @@ async function addTodayTasks(gid, opt = {}) {
   };
   const v = await modal({
     title: opt.pick ? `添加任务 · ${opt.title || shortName(gid)}` : `单项任务 · ${shortName(gid)}`, wide: true, ok: opt.pick ? '加进去' : '立即开始', ...(opt.pick ? {} : { alt: '加入队列' }),
+    alt2: '写进任务预设（以后都跑）',
     body: `<label class="field">${ICON.search}<input type="search" id="ta-q" placeholder="搜索任务名" aria-label="搜索任务名"></label><div id="ta-list">${html('')}</div>
-      <div class="xsmall faint">${opt.pick ? '加在这一条清单的最后，只管今天。选项按任务预设里的设置（没有就用工具默认）。' : '选项按任务预设里的设置（没有就用工具默认）。今天做过的也会再跑一次。加入队列：排在今天的队尾，前面的轮完才开始。'}</div>`,
+      <div class="xsmall faint">${opt.pick ? '加在这一条清单的最后，只管今天。选项按任务预设里的设置（没有就用工具默认）。' : '选项按任务预设里的设置（没有就用工具默认）。今天做过的也会再跑一次。加入队列：排在今天的队尾，前面的轮完才开始。'}
+        想以后都跑：点「写进任务预设（以后都跑）」，按那套预设的定时跑。</div>`,
     onMount: (m, setVal) => {
       const q = $('#ta-q', m); setTimeout(() => q.focus(), 40);
-      const upd = () => { const n = sel.size; m.querySelectorAll('[data-m="ok"],[data-m="alt"]').forEach(b => { b.disabled = !n; }); const o = $('[data-m="ok"]', m); if (o) o.textContent = n ? `${opt.pick ? '加进去' : '立即开始'}（${n} 项）` : '先选任务'; };
+      const upd = () => { const n = sel.size; m.querySelectorAll('[data-m="ok"],[data-m="alt"],[data-m="alt2"]').forEach(b => { b.disabled = !n; }); const o = $('[data-m="ok"]', m); if (o) o.textContent = n ? `${opt.pick ? '加进去' : '立即开始'}（${n} 项）` : '先选任务'; };
       q.addEventListener('input', () => { $('#ta-list', m).innerHTML = html(q.value); });
       m.addEventListener('click', e => { const b = e.target.closest('[data-ta]'); if (!b) return; const n = b.dataset.ta; sel.has(n) ? sel.delete(n) : sel.add(n); $('#ta-list', m).innerHTML = html(q.value); upd(); });
       setVal(() => [...sel]); upd();
     },
   });
   if (!v) return;
-  const keys = v.alt ? v.value : v;
+  const keys = (v.alt || v.alt2) ? v.value : v;
   if (!keys || keys === true || !keys.length) return;
+  if (v.alt2) return addToPreset(gid, keys, sc, opt.routine);
   if (opt.pick) return keys;
   return runTasks(gid, keys, v.alt ? 'queue' : 'now');
+}
+// 12-07：从「添加任务」「单项任务」直接写进任务预设（以后每天）。以前这两个入口只管今天，
+// 代号鸢「地宫助手」12-03、12-06、12-07 都这样加过，以为进了预设，第二天却没有
+async function addToPreset(gid, keys, sc, routine = '') {
+  if (S.ed?.gid === gid && S.dirty) { toast('任务预设里还有没保存的修改：先保存或放弃，再加', true); return; }
+  try {
+    const rv = await api('GET', `/api/routines/${encodeURIComponent(gid)}`);
+    const names = Object.keys(rv.routines || {});
+    let name = names.includes(routine) ? routine : names.length === 1 ? names[0] : '';
+    if (!name) {
+      if (!names.length) { toast('还没有任务预设：先到「任务预设」里建一套', true); return; }
+      const pick = await modal({ title: '写进哪套任务预设？', ok: '写进去',
+        body: `<div class="pick">${names.map((n, i) => `<label class="it"><input type="radio" name="ap-r" value="${esc(n)}" ${i ? '' : 'checked'}> <b>${esc(n)}</b></label>`).join('')}</div>`,
+        onMount: (m, setVal) => setVal(() => m.querySelector('input[name="ap-r"]:checked')?.value || '') });
+      if (!pick || pick === true) return;
+      name = pick;
+    }
+    const tasks = (rv.routines[name].tasks || []).slice();
+    const have = new Set(tasks.map(t => t.task));
+    const bgi = isBgi(gid), added = [];
+    for (const k of keys) {
+      if (have.has(k)) continue;
+      const td = (sc.tasks || []).find(t => t.name === k); if (!td) continue;
+      const item = { task: k, choices: bgi ? {} : clone(td.mfa_choices || {}) };
+      const fin = tasks.findIndex(t => (sc.tasks || []).find(x => x.name === t.task)?.kind === 'finish');  // 放在收尾那一项前面
+      if (td.kind !== 'finish' && fin >= 0) tasks.splice(fin, 0, item); else tasks.push(item);
+      added.push(k);
+    }
+    if (!added.length) { toast(`「${name}」里已经有了`); return; }
+    await api('PUT', `/api/routines/${encodeURIComponent(gid)}`, { routines: { ...rv.routines, [name]: { ...rv.routines[name], tasks } } });
+    toast(`已写进任务预设「${name}」，以后跑这套预设时都会做：${added.map(tn).join('、')}`);
+    if (S.ed?.gid === gid) { const open = S.ed.open, tab = S.ed.tab; await loadEditor(gid, tab); S.ed.open = open; await loadState(); renderGame(); }
+    else if (typeof renderSchedule === 'function' && location.hash.startsWith('#/schedule')) renderSchedule();
+  } catch (e) { fail(e); }
 }
 // 跑这几项：kind = queue（加入队列）/ now（立即开始）；今天做过的也再跑
 async function runTasks(gid, keys, kind) {

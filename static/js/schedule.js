@@ -144,7 +144,7 @@ async function schTasksAct(act, el) {
     return schSetTasks(b.id, ks, `今天这一条不跑「${tn(el.dataset.k)}」了`);
   }
   if (act === 'sch-tk-add') {
-    const add = await addTodayTasks(b.game, { pick: true, have: b.keys, title: itemTitle(b) });
+    const add = await addTodayTasks(b.game, { pick: true, have: b.keys, title: itemTitle(b), routine: b.routine || '' });
     if (add?.length) schSetTasks(b.id, [...b.keys, ...add], `已加到这一条的最后：${add.map(tn).join('、')}`);
   }
 }

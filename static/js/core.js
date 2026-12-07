@@ -138,13 +138,13 @@ const fail = e => toast(e.message || String(e), true);
 const failRead = what => e => toast(`读不到${what}：${e.message || e}`, true); // 界面读数据失败：说出来，不当成没有数据
 const unreadHtml = (what, e) => `<div class="small bwarn">读不到${esc(what)}：${esc(e.message || String(e))}</div>`;
 
-function modal({ title, body = '', ok = '确定', cancel = '取消', alt = '', danger = false, wide = false, input = null, onMount = null, okDisabled = false }) {
+function modal({ title, body = '', ok = '确定', cancel = '取消', alt = '', alt2 = '', danger = false, wide = false, input = null, onMount = null, okDisabled = false }) {
   return new Promise(resolve => {
     const root = $('#modal');
     root.innerHTML = `<div class="modal-bg"><div class="modal glass${wide ? ' wide' : ''}" role="dialog" aria-modal="true" aria-label="${esc(title)}">
       <div class="mh"><h3>${esc(title)}</h3><button class="btn icon xs ghost" data-m="x" aria-label="关闭">${ICON.x}</button></div>
       <div class="mb">${body}${input ? `<label class="small" style="display:flex;flex-direction:column;gap:6px">${esc(input.label || '')}<input class="inp" style="max-width:none" id="m-input" value="${esc(input.value || '')}" placeholder="${esc(input.placeholder || '')}"></label>` : ''}</div>
-      <div class="mf">${cancel ? `<button class="btn sm" data-m="no">${esc(cancel)}</button>` : ''}${alt ? `<button class="btn sm" data-m="alt">${esc(alt)}</button>` : ''}${ok ? `<button class="btn sm ${danger ? 'warn' : 'dark'}" data-m="ok" ${okDisabled ? 'disabled' : ''}>${esc(ok)}</button>` : ''}</div>
+      <div class="mf">${cancel ? `<button class="btn sm" data-m="no">${esc(cancel)}</button>` : ''}${alt2 ? `<button class="btn sm" data-m="alt2">${esc(alt2)}</button>` : ''}${alt ? `<button class="btn sm" data-m="alt">${esc(alt)}</button>` : ''}${ok ? `<button class="btn sm ${danger ? 'warn' : 'dark'}" data-m="ok" ${okDisabled ? 'disabled' : ''}>${esc(ok)}</button>` : ''}</div>
     </div></div>`;
     const bg = $('.modal-bg', root);
     const done = v => {
@@ -170,6 +170,7 @@ function modal({ title, body = '', ok = '确定', cancel = '取消', alt = '', d
         const ctl = root._okValue; done(ctl ? ctl() : okv());
       }
       else if (b.dataset.m === 'alt') { const ctl = root._okValue; done({ alt: true, value: ctl ? ctl() : okv() }); }
+      else if (b.dataset.m === 'alt2') { const ctl = root._okValue; done({ alt2: true, value: ctl ? ctl() : okv() }); }
       else done(false);
     });
     root._okValue = null;
